@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prime Basketball Manager — Harness Fase 2</title>
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/layout.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+</head>
+<body>
+  <main class="main-container stack-md">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Harness de Calibração — Motor Fase 2</h1>
+        <p class="page-subtitle">Executa 1.000 partidas simuladas e compara com as metas estatísticas (±5%).</p>
+      </div>
+      <button id="run-btn" class="btn btn-primary" type="button">Rodar 1.000 Partidas</button>
+    </div>
+    <div id="summary" class="card">Clique em "Rodar 1.000 Partidas" para iniciar o benchmark.</div>
+    <div id="results" class="table-wrap"></div>
+  </main>
+  <script type="module">
+    import { ENGINE_TARGETS } from '../js/engine/constants.js';
+    import { buildEngineTeamInput, simulateGame } from '../js/engine/simulate.js';
+
+    const btn = document.getElementById('run-btn');
+    const summary = document.getElementById('summary');
+    const results = document.getElementById('results');
+
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      summary.textContent = 'Carregando fixture e simulando 1.000 partidas...';
+      const resp = await fetch('./fixtures/league.json');
+      const league = await resp.json();
+
+      const N = 1000;
+      let pts = 0, fgm = 0, fga = 0, tpm = 0, tpa = 0, ftm = 0, fta = 0;
+      let reb = 0, ast = 0, to = 0, stl = 0, blk = 0, pace = 0, ortg = 0;
+      let homeWins = 0, closeGames = 0, otGames = 0;
+
+      const t0 = performance.now();
+      for (let i = 0; i < N; i++) {
+        const hIdx = i % 30;
+        const aIdx = (i * 7 + 3) % 30;
+        const res = simulateGame({
+          home: buildEngineTeamInput(league.teams[hIdx], league.players),
+          away: buildEngineTeamInput(league.teams[aIdx === hIdx ? (aIdx + 1) % 30 : aIdx], league.players),
+          seed: 'WEB_CAL_' + i,
+        });
+        for (const s of [res.teamStats.home, res.teamStats.away]) {
+          pts += s.pts; fgm += s.fgm; fga += s.fga; tpm += s.tpm; tpa += s.tpa;
+          ftm += s.ftm; fta += s.fta; reb += s.reb; ast += s.ast; to += s.to;
+          stl += s.stl; blk += s.blk; pace += s.pace; ortg += s.ortg;
+        }
+        if (res.finalScore.home > res.finalScore.away) homeWins++;
+        if (Math.abs(res.finalScore.home - res.finalScore.away) <= 5) closeGames++;
+        if (res.meta.overtime > 0) otGames++;
+      }
+      const ms = performance.now() - t0;
+      const teams = N * 2;
+
+      const rows = [
+        ['Pontos', pts / teams, ENGINE_TARGETS.points],
+        ['FG%', fgm / fga, ENGINE_TARGETS.fgPct],
+        ['3PA', tpa / teams, ENGINE_TARGETS.threePa],
+        ['3P%', tpm / tpa, ENGINE_TARGETS.threePct],
+        ['FTA', fta / teams, ENGINE_TARGETS.fta],
+        ['FT%', ftm / fta, ENGINE_TARGETS.ftPct],
+        ['Rebotes', reb / teams, ENGINE_TARGETS.rebounds],
+        ['Assistências', ast / teams, ENGINE_TARGETS.assists],
+        ['Turnovers', to / teams, ENGINE_TARGETS.turnovers],
+        ['Roubos', stl / teams, ENGINE_TARGETS.steals],
+        ['Tocos', blk / teams, ENGINE_TARGETS.blocks],
+        ['Pace', pace / teams, ENGINE_TARGETS.pace],
+        ['ORtg', ortg / teams, ENGINE_TARGETS.ortg],
+        ['Vitória Casa', homeWins / N, ENGINE_TARGETS.homeWinRate],
+        ['Jogos <= 5 pts', closeGames / N, ENGINE_TARGETS.closeGamesRate],
+        ['Overtime', otGames / N, ENGINE_TARGETS.otRate],
+      ];
+
+      summary.textContent = `Concluído: 1.000 jogos em ${ms.toFixed(1)} ms (${(ms / N).toFixed(2)} ms/jogo).`;
+      results.innerHTML = `
+        <table class="data-table">
+          <thead><tr><th>Métrica</th><th>Obtido</th><th>Meta</th><th>Status</th></tr></thead>
+          <tbody>
+            ${rows.map(([label, val, [min, max]]) => {
+              const tolMin = min * 0.95;
+              const tolMax = max * 1.05;
+              const ok = val >= tolMin && val <= tolMax;
+              const fmt = max <= 1 ? (val * 100).toFixed(1) + '%' : val.toFixed(1);
+              const fmtRange = max <= 1 ? `${(min*100).toFixed(0)}–${(max*100).toFixed(0)}%` : `${min}–${max}`;
+              return `<tr><td>${label}</td><td class="mono">${fmt}</td><td class="mono">${fmtRange}</td><td>${ok ? '✅ OK' : '⚠️ Fora'}</td></tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      `;
+      btn.disabled = false;
+    });
+  </script>
+</body>
+</html>

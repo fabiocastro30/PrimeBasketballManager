@@ -28,14 +28,13 @@ export function renderLeagueScreen(ctx) {
       el('div', { className: 'row-wrap' }, [
         el('button', {
           type: 'button',
-          className: 'btn',
-          disabled: true,
-          title: 'Motor de simulação será implementado na Fase 2',
-          text: 'Simular Partida (Fase 2)',
+          className: 'btn btn-primary',
+          text: 'Jogar Amistoso',
+          onClick: () => navigate('exhibition'),
         }),
         el('button', {
           type: 'button',
-          className: 'btn btn-primary',
+          className: 'btn',
           text: 'Ver Meu Elenco',
           onClick: () => navigate('team', userTeam.id),
         }),

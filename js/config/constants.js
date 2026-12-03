@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 4;
 
 export const LEAGUE_CONFIG = {
   TEAM_COUNT: 30,
@@ -11,8 +11,13 @@ export const LEAGUE_CONFIG = {
 export const ECONOMY = {
   SALARY_CAP: 140_000,   // $140M em milhares
   LUXURY_TAX: 170_000,   // $170M em milhares
+  SALARY_FLOOR: 126_000, // $126M (90% do cap)
   MIN_SALARY: 1_200,     // $1.2M
   MAX_SALARY: 55_000,    // $55.0M
+  MLE_SALARY: 12_900,    // $12.9M
+  BAE_SALARY: 4_700,     // $4.7M
+  MIN_ROSTER: 12,
+  MAX_ROSTER: 15,
 };
 
 export const RATING_BOUNDS = {

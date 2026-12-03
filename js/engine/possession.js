@@ -24,23 +24,45 @@ import { pickWeighted, resolveTurnover } from './turnover.js';
 export function selectAction({ tactics, offCourt, isPutback, rng }) {
   if (isPutback) return 'putback';
   const pace = tactics?.pace ?? 5;
-  const transWeight = 12 + pace * 1.1;
-  const spotWeight = 16 + ((tactics?.threeRate ?? 0.38) - 0.30) * 80;
+  const focus = tactics?.offenseFocus ?? 'balanced';
+  let transWeight = 12 + pace * 1.1;
+  let spotWeight = 16 + ((tactics?.threeRate ?? 0.42) - 0.30) * 80;
   const avgPost = offCourt.filter((p) => p.position === 'C' || p.position === 'PF').reduce((s, p) => s + p.ratings.finishing, 0) / 2;
+  let postWeight = 8 + Math.max(0, avgPost - 70) * 0.3;
+  let isoWeight = 15;
+  let pnrWeight = 28;
+  let cutWeight = 12;
+
+  if (focus === 'three') {
+    spotWeight *= 1.35;
+    postWeight *= 0.75;
+  } else if (focus === 'paint') {
+    postWeight *= 1.45;
+    cutWeight *= 1.35;
+    spotWeight *= 0.7;
+  } else if (focus === 'transition') {
+    transWeight *= 1.45;
+  } else if (focus === 'star') {
+    isoWeight *= 1.5;
+  }
 
   const table = [
     { key: 'transition', w: transWeight },
-    { key: 'pnr', w: 28 },
+    { key: 'pnr', w: pnrWeight },
     { key: 'spotup', w: spotWeight },
-    { key: 'iso', w: 15 },
-    { key: 'post', w: 8 + Math.max(0, avgPost - 70) * 0.3 },
-    { key: 'cut', w: 12 },
+    { key: 'iso', w: isoWeight },
+    { key: 'post', w: postWeight },
+    { key: 'cut', w: cutWeight },
   ];
 
   return pickWeighted(table, (item) => item.w, rng).key;
 }
 
-export function selectActor({ offCourt, action, isClutch, arcadeScale, rng }) {
+export function selectActor({ offCourt, action, tactics, isClutch, arcadeScale, rng }) {
+  const focus = tactics?.offenseFocus ?? 'balanced';
+  const clutchTargetId = tactics?.clutchOption;
+  const topStar = offCourt.slice().sort((a, b) => b.overall - a.overall)[0];
+
   return pickWeighted(
     offCourt,
     (p) => {
@@ -52,7 +74,14 @@ export function selectActor({ offCourt, action, isClutch, arcadeScale, rng }) {
 
       if (action === 'post' && (p.position === 'C' || p.position === 'PF')) base *= 1.45;
       if (action === 'pnr' && (p.position === 'PG' || p.position === 'SG')) base *= 1.3;
-      if (isClutch) base *= 1 + Math.max(0, p.overall - 78) * 0.03 * arcadeScale;
+      if (focus === 'star' && topStar && p.id === topStar.id) base *= 1.25;
+      if (isClutch) {
+        if (clutchTargetId && clutchTargetId !== 'auto' && p.id === clutchTargetId) {
+          base *= 1.35;
+        } else {
+          base *= 1 + Math.max(0, p.overall - 78) * 0.03 * arcadeScale;
+        }
+      }
 
       return Math.pow(Math.max(30, base), 2.1);
     },
@@ -159,11 +188,16 @@ export function resolveSinglePossession({
     }
   }
 
-  const shooter = selectActor({ offCourt, action, isClutch, arcadeScale, rng: outcomeRng });
-  const shotProfile = determineShotProfile(action, shooter, threeRate, outcomeRng);
+  const shooter = selectActor({ offCourt, action, tactics: offTeam.tactics, isClutch, arcadeScale, rng: outcomeRng });
+  let effectiveThreeRate = threeRate;
+  if (offTeam.tactics?.offenseFocus === 'three') effectiveThreeRate = clamp(threeRate + 0.08, 0.25, 0.58);
+  else if (offTeam.tactics?.offenseFocus === 'paint') effectiveThreeRate = clamp(threeRate - 0.06, 0.20, 0.50);
+  const shotProfile = determineShotProfile(action, shooter, effectiveThreeRate, outcomeRng);
 
   // 2. Falta antes/durante arremesso
-  const foulBase = shotProfile.inPaint ? 0.165 : shotProfile.isThree ? 0.032 : 0.095;
+  const aggDelta = ((defTeam.tactics?.defenseAggression ?? 5) - 5) * 0.005;
+  const switchFoul = defTeam.tactics?.defenseScheme === 'switch' ? 0.008 : 0;
+  const foulBase = (shotProfile.inPaint ? 0.165 : shotProfile.isThree ? 0.032 : 0.095) + aggDelta + switchFoul;
   const isFoul = outcomeRng.next() < foulBase;
 
   if (isFoul) {
@@ -230,7 +264,13 @@ export function resolveSinglePossession({
     // Último lance livre errado pode gerar rebote (se não for buzzer)
     const lastMade = state.events[state.events.length - 1]?.made;
     if (!lastMade && !isBuzzer) {
-      const reb = resolveRebound({ offCourt, defCourt, rng: outcomeRng });
+      const reb = resolveRebound({
+    offCourt,
+    defCourt,
+    crashBoards: offTeam.tactics?.crashBoards ?? 5,
+    defScheme: defTeam.tactics?.defenseScheme ?? 'man',
+    rng: outcomeRng,
+  });
       pushEvent({
         type: 'rebound',
         team: reb.offensive ? offSide : defSide,
@@ -270,7 +310,13 @@ export function resolveSinglePossession({
       return { elapsedSeconds: elapsed, nextPossessionSide: defSide };
     }
 
-    const reb = resolveRebound({ offCourt, defCourt, rng: outcomeRng });
+    const reb = resolveRebound({
+    offCourt,
+    defCourt,
+    crashBoards: offTeam.tactics?.crashBoards ?? 5,
+    defScheme: defTeam.tactics?.defenseScheme ?? 'man',
+    rng: outcomeRng,
+  });
     pushEvent({
       type: 'rebound',
       team: reb.offensive ? offSide : defSide,
@@ -286,7 +332,7 @@ export function resolveSinglePossession({
   }
 
   // 4. Arremesso normal
-  const prob = computeShotProbability({
+  let prob = computeShotProbability({
     shooter,
     defCourt,
     shotProfile,
@@ -295,6 +341,15 @@ export function resolveSinglePossession({
     isClutch,
     arcadeScale,
   });
+
+  if (shooter.oopMultiplier && shooter.oopMultiplier < 1) {
+    prob = clamp(prob * shooter.oopMultiplier, 0.02, 0.95);
+  }
+  if (defTeam.tactics?.defenseScheme === 'zone' && shotProfile.isThree) {
+    prob = clamp(prob - 0.015, 0.02, 0.95);
+  } else if (defTeam.tactics?.defenseScheme === 'switch') {
+    prob = clamp(prob - 0.01, 0.02, 0.95);
+  }
 
   const made = outcomeRng.next() < prob;
   const pts = made ? (shotProfile.isThree ? 3 : 2) : 0;
@@ -362,7 +417,13 @@ export function resolveSinglePossession({
     return { elapsedSeconds: elapsed, nextPossessionSide: defSide };
   }
 
-  const reb = resolveRebound({ offCourt, defCourt, rng: outcomeRng });
+  const reb = resolveRebound({
+    offCourt,
+    defCourt,
+    crashBoards: offTeam.tactics?.crashBoards ?? 5,
+    defScheme: defTeam.tactics?.defenseScheme ?? 'man',
+    rng: outcomeRng,
+  });
   pushEvent({
     type: 'rebound',
     team: reb.offensive ? offSide : defSide,

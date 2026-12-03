@@ -9,30 +9,46 @@ import {
   updateStaminaAndMinutes,
 } from './rotation.js';
 
-function normalizeTeamInput(team, fallbackId) {
+function normalizeTeamInput(team, fallbackId, startingFatigueDelta = 0, overrideOpts = {}) {
+  const mergedTactics = {
+    pace: overrideOpts.tactics?.pace ?? team.tactics?.pace ?? 5,
+    offenseFocus: overrideOpts.tactics?.offenseFocus ?? team.tactics?.offenseFocus ?? 'balanced',
+    threeRate: overrideOpts.tactics?.threeRate ?? team.tactics?.threeRate ?? 0.42,
+    defenseScheme: overrideOpts.tactics?.defenseScheme ?? team.tactics?.defenseScheme ?? team.tactics?.defense ?? 'man',
+    defenseAggression: overrideOpts.tactics?.defenseAggression ?? team.tactics?.defenseAggression ?? 5,
+    crashBoards: overrideOpts.tactics?.crashBoards ?? team.tactics?.crashBoards ?? 5,
+    clutchOption: overrideOpts.tactics?.clutchOption ?? team.tactics?.clutchOption ?? 'auto',
+  };
+  const teamWithRot = overrideOpts.rotation ? { ...team, rotation: overrideOpts.rotation } : team;
+
   return {
     teamId: team.teamId || team.id || fallbackId,
     name: team.name || fallbackId,
     abbr: team.abbr || String(team.teamId || fallbackId).slice(0, 3).toUpperCase(),
     colors: team.colors || { primary: '#f97316', secondary: '#fb923c' },
-    tactics: {
-      pace: team.tactics?.pace ?? 5,
-      threeRate: team.tactics?.threeRate ?? 0.38,
-      defense: team.tactics?.defense ?? 'man',
-    },
-    players: createTeamRotationState(team),
+    tactics: mergedTactics,
+    players: createTeamRotationState(teamWithRot, startingFatigueDelta),
   };
 }
 
 export function createGameSession({ home, away, seed = 'GAME_DEFAULT', options = {} }) {
   const gameId = options.gameId || `g_${seed}`;
-  const arcadeIntensity = options.arcadeIntensity ?? GAME_RULES.DEFAULT_ARCADE_INTENSITY;
+  const gameContext = options.gameContext || 'regular';
+  const defaultIntensity =
+    gameContext === 'finals' || gameContext === 'elimination'
+      ? Math.min(100, GAME_RULES.DEFAULT_ARCADE_INTENSITY + 15)
+      : gameContext === 'playoff' || gameContext === 'playin'
+      ? Math.min(100, GAME_RULES.DEFAULT_ARCADE_INTENSITY + 10)
+      : GAME_RULES.DEFAULT_ARCADE_INTENSITY;
+  const arcadeIntensity = options.arcadeIntensity ?? defaultIntensity;
 
   const outcomeRng = createRng(`${seed}::outcome`);
   const flavorRng = createRng(`${seed}::flavor`);
 
-  const homeState = normalizeTeamInput(home, 'HOME');
-  const awayState = normalizeTeamInput(away, 'AWAY');
+  const homeFatigue = options.home?.startingFatigue ?? options.startingFatigue?.home ?? 0;
+  const awayFatigue = options.away?.startingFatigue ?? options.startingFatigue?.away ?? 0;
+  const homeState = normalizeTeamInput(home, 'HOME', homeFatigue, options.home || {});
+  const awayState = normalizeTeamInput(away, 'AWAY', awayFatigue, options.away || {});
 
   const internal = {
     status: 'live',

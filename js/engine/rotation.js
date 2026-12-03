@@ -1,27 +1,51 @@
 import { clamp } from '../core/math.js';
+import { getPositionDistance } from '../gm/rotation.js';
 import { GAME_RULES, TARGET_MINUTES } from './constants.js';
 
 /**
  * Inicializa o estado de rotação/fadiga/faltas de um time para a partida.
  */
-export function createTeamRotationState(team) {
+export function createTeamRotationState(team, startingFatigueDelta = 0) {
   if (!team || !Array.isArray(team.roster) || team.roster.length < 5) {
     throw new Error(`Time "${team?.name || team?.teamId || '?'}" precisa de pelo menos 5 jogadores válidos.`);
   }
 
-  const ordered = team.roster.slice().sort((a, b) => (b.overall ?? 0) - (a.overall ?? 0));
-  const players = ordered.map((p, idx) => ({
-    ...p,
-    depthIndex: idx,
-    targetMinutes: TARGET_MINUTES[idx] ?? 0,
-    secondsPlayed: 0,
-    stamina: 100,
-    fouls: 0,
-    fouledOut: false,
-    onCourt: idx < 5,
-    streakMade: 0,
-    hotPossessionsLeft: 0,
-  }));
+  const initialStamina = clamp(100 + (startingFatigueDelta || 0), 75, 100);
+  const rot = team.rotation;
+  const starterPosById = {};
+  if (rot?.starters) {
+    for (const [pos, pid] of Object.entries(rot.starters)) {
+      if (pid) starterPosById[pid] = pos;
+    }
+  }
+
+  const ordered = team.roster.slice().sort((a, b) => {
+    const aStart = starterPosById[a.id] ? 1 : 0;
+    const bStart = starterPosById[b.id] ? 1 : 0;
+    if (bStart !== aStart) return bStart - aStart;
+    return (b.overall ?? 0) - (a.overall ?? 0);
+  });
+
+  const players = ordered.map((p, idx) => {
+    const assignedPos = starterPosById[p.id];
+    const dist = assignedPos ? getPositionDistance(p.position, assignedPos) : 0;
+    const oopPenalty = dist > 0 ? 1 - Math.min(0.15, dist * 0.05) : 1;
+    const customMin = rot?.minutes?.[p.id];
+
+    return {
+      ...p,
+      depthIndex: idx,
+      targetMinutes: typeof customMin === 'number' ? customMin : TARGET_MINUTES[idx] ?? 0,
+      oopMultiplier: oopPenalty,
+      secondsPlayed: 0,
+      stamina: initialStamina,
+      fouls: 0,
+      fouledOut: false,
+      onCourt: Object.keys(starterPosById).length === 5 ? Boolean(starterPosById[p.id]) : idx < 5,
+      streakMade: 0,
+      hotPossessionsLeft: 0,
+    };
+  });
 
   return players;
 }

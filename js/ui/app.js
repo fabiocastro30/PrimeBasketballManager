@@ -4,6 +4,9 @@ import { createRandomSeed } from '../core/rng.js';
 import { createGameSession } from '../engine/game.js';
 import { applyGameResultToSeason, buildEngineTeamInput, simulateGame } from '../engine/simulate.js';
 import { generateLeague } from '../generation/league.js';
+import { runAiFreeAgencyDay, signFreeAgent, waivePlayer } from '../gm/freeagency.js';
+import { validateTeamRotation } from '../gm/rotation.js';
+import { executeTrade } from '../gm/trade.js';
 import {
   buildExportFilename,
   buildSaveObject,
@@ -15,26 +18,48 @@ import {
   saveToSlot,
   serializeSaveForExport,
 } from '../persistence/saves.js';
+import {
+  applyFinalGameToLeague,
+  ensureSeasonInitialized,
+  simulateScheduledGame,
+  startNextSeason,
+} from '../season/state.js';
+import { runWorkerAction } from '../season/worker/workerHelpers.js';
+import { showProgressModal } from './components/progressModal.js';
 import { showToast } from './components/toast.js';
 import { navigate, parseHash } from './router.js';
+import { renderAwardsScreen } from './screens/awards.js';
+import { renderCalendarScreen } from './screens/calendar.js';
 import { renderExhibitionScreen } from './screens/exhibition.js';
+import { renderFinancesScreen } from './screens/finances.js';
+import { renderFreeAgencyScreen } from './screens/freeAgency.js';
 import { renderGameLiveScreen } from './screens/gameLive.js';
 import { renderGameResultScreen } from './screens/gameResult.js';
+import { renderHistoryScreen } from './screens/history.js';
 import { renderHomeScreen } from './screens/home.js';
-import { renderLeagueScreen } from './screens/league.js';
+import { renderHubScreen } from './screens/hub.js';
+import { renderLeadersScreen } from './screens/leaders.js';
 import { renderNewLeagueScreen } from './screens/newLeague.js';
 import { renderPlayerScreen } from './screens/player.js';
+import { renderPlayoffsScreen } from './screens/playoffs.js';
+import { renderRosterScreen } from './screens/roster.js';
 import { renderSavesScreen } from './screens/saves.js';
+import { renderStandingsScreen } from './screens/standings.js';
+import { renderTacticsScreen } from './screens/tactics.js';
 import { renderTeamDetailScreen } from './screens/teamDetail.js';
 import { renderTeamsScreen } from './screens/teams.js';
+import { renderTradeScreen } from './screens/trade.js';
+import { renderTransactionsScreen } from './screens/transactions.js';
 
 export async function createApp(rootElement) {
   const state = {
     save: null,
     savesMeta: [],
     activeSession: null,
+    activeScheduledGame: null,
     lastGameResult: null,
     lastMatchConfig: null,
+    isBusy: false,
   };
 
   function applyTeamTheme(save) {
@@ -62,6 +87,7 @@ export async function createApp(rootElement) {
     try {
       const auto = await loadSave(AUTOSAVE_ID);
       if (auto) {
+        ensureSeasonInitialized(auto.league, auto.meta.seed);
         state.save = auto;
         applyTeamTheme(auto);
       }
@@ -85,6 +111,7 @@ export async function createApp(rootElement) {
   const actions = {
     async onCreateLeague({ name, seed, userTeamId }) {
       const league = generateLeague(seed);
+      ensureSeasonInitialized(league, seed);
       const saveObj = buildSaveObject({ name, seed, userTeamId, league });
       state.save = await commitSave(saveObj, AUTOSAVE_ID);
       applyTeamTheme(state.save);
@@ -121,6 +148,7 @@ export async function createApp(rootElement) {
           showToast('Save não encontrado.', 'error');
           return;
         }
+        ensureSeasonInitialized(loaded.league, loaded.meta.seed);
         state.save = await commitSave(loaded, AUTOSAVE_ID);
         applyTeamTheme(state.save);
         await refreshMeta();
@@ -160,6 +188,7 @@ export async function createApp(rootElement) {
       try {
         const text = await file.text();
         const imported = parseImportedSave(text);
+        ensureSeasonInitialized(imported.league, imported.meta.seed);
         state.save = await commitSave(imported, AUTOSAVE_ID);
         applyTeamTheme(state.save);
         await refreshMeta();
@@ -203,9 +232,106 @@ export async function createApp(rootElement) {
     async onFinishLiveGame(result) {
       state.lastGameResult = result;
       state.activeSession = null;
-      applyGameResultToSeason(state.save.league, result);
+      if (state.activeScheduledGame) {
+        applyFinalGameToLeague(state.save.league, state.activeScheduledGame, result, {
+          userTeamId: state.save.meta.userTeamId,
+          seed: state.save.meta.seed,
+        });
+        state.activeScheduledGame = null;
+      } else {
+        applyGameResultToSeason(state.save.league, result);
+      }
       state.save = await commitSave(state.save, AUTOSAVE_ID);
       navigate('game-result');
+    },
+
+    async onSeasonAction(action, extra = {}) {
+      if (!state.save || state.isBusy) return;
+      state.isBusy = true;
+
+      const payload = {
+        userTeamId: state.save.meta.userTeamId,
+        seed: state.save.meta.seed,
+        pauseOnUserGame: extra.pauseOnUserGame ?? true,
+        ...extra,
+      };
+
+      const isLongBatch = action === 'simulateToEndOfRegular' || action === 'simulateWeek' || action === 'simulateNextUserGame';
+
+      try {
+        let batchResult;
+        if (isLongBatch && typeof Worker !== 'undefined') {
+          batchResult = await runSeasonBatchInWorker(action, state.save.league, payload);
+          if (batchResult.league) {
+            state.save.league = batchResult.league;
+          }
+        } else {
+          batchResult = { result: runWorkerAction(action, state.save.league, payload) };
+        }
+
+        state.save = await commitSave(state.save, AUTOSAVE_ID);
+        await refreshMeta();
+
+        if (batchResult?.result?.status === 'paused_user_game') {
+          showToast('Jogo da sua franquia hoje! Escolha "Ao Vivo" ou "Simular".', 'info');
+        } else if (state.save.league.phase === 'offseason') {
+          showToast('Temporada encerrada! Confira o campeão e os prêmios.', 'success');
+        }
+        render();
+      } catch (err) {
+        showToast(err?.message || 'Erro ao simular temporada.', 'error');
+      } finally {
+        state.isBusy = false;
+      }
+    },
+
+    async onSimSeries(seriesId) {
+      await actions.onSeasonAction('simulateSeries', { seriesId });
+    },
+
+    onPlayScheduledGame(game) {
+      const homeTeam = state.save.league.teams.find((t) => t.id === game.homeTeamId);
+      const awayTeam = state.save.league.teams.find((t) => t.id === game.awayTeamId);
+      state.activeScheduledGame = game;
+      state.activeSession = createGameSession({
+        home: buildEngineTeamInput(homeTeam, state.save.league.players),
+        away: buildEngineTeamInput(awayTeam, state.save.league.players),
+        seed: `${state.save.meta.seed}::${state.save.league.seasonYear}::${game.id}`,
+        options: { gameId: game.id },
+      });
+      navigate('game-live');
+    },
+
+    async onSimScheduledGame(game) {
+      if (state.isBusy) return;
+      state.isBusy = true;
+      try {
+        const res = simulateScheduledGame(state.save.league, game, state.save.meta.seed);
+        applyFinalGameToLeague(state.save.league, game, res, {
+          userTeamId: state.save.meta.userTeamId,
+          seed: state.save.meta.seed,
+        });
+        state.lastGameResult = res;
+        state.save = await commitSave(state.save, AUTOSAVE_ID);
+        showToast(`Placar final: ${res.finalScore.home} x ${res.finalScore.away}`, 'success');
+        render();
+      } finally {
+        state.isBusy = false;
+      }
+    },
+
+    async onStartNextSeason() {
+      if (!state.save || state.isBusy) return;
+      state.isBusy = true;
+      try {
+        startNextSeason(state.save.league, { seed: state.save.meta.seed });
+        state.save = await commitSave(state.save, AUTOSAVE_ID);
+        await refreshMeta();
+        showToast(`Temporada ${state.save.league.seasonYear} iniciada!`, 'success');
+        render();
+      } finally {
+        state.isBusy = false;
+      }
     },
 
     async onRematch() {
@@ -224,15 +350,141 @@ export async function createApp(rootElement) {
       );
       showToast('Box score exportado em .json!', 'success');
     },
+
+    async onToggleTradeBlock(playerId) {
+      if (!state.save) return;
+      const team = state.save.league.teams.find((t) => t.id === state.save.meta.userTeamId);
+      team.tradeBlock = team.tradeBlock || [];
+      if (team.tradeBlock.includes(playerId)) {
+        team.tradeBlock = team.tradeBlock.filter((id) => id !== playerId);
+      } else {
+        team.tradeBlock.push(playerId);
+      }
+      state.save = await commitSave(state.save, AUTOSAVE_ID);
+      render();
+    },
+
+    async onWaivePlayer(playerId) {
+      try {
+        waivePlayer(state.save.league, state.save.meta.userTeamId, playerId);
+        state.save = await commitSave(state.save, AUTOSAVE_ID);
+        showToast('Jogador dispensado.', 'info');
+        render();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    },
+
+    async onSaveTacticsAndRotation(tactics, rotation) {
+      const team = state.save.league.teams.find((t) => t.id === state.save.meta.userTeamId);
+      const check = validateTeamRotation({ ...team, rotation }, state.save.league.players);
+      if (!check.valid) {
+        showToast(check.errors[0], 'error');
+        return;
+      }
+      team.tactics = tactics;
+      team.rotation = rotation;
+      state.save = await commitSave(state.save, AUTOSAVE_ID);
+      showToast('Táticas e rotação salvas!', 'success');
+      render();
+    },
+
+    async onExecuteTrade(offer) {
+      try {
+        executeTrade(state.save.league, offer);
+        state.save = await commitSave(state.save, AUTOSAVE_ID);
+        showToast('Troca concluída com sucesso!', 'success');
+        render();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    },
+
+    async onSignFreeAgent(playerId, contractOpts) {
+      try {
+        const signed = signFreeAgent(state.save.league, state.save.meta.userTeamId, playerId, contractOpts);
+        state.save = await commitSave(state.save, AUTOSAVE_ID);
+        showToast(`${signed.name} contratado!`, 'success');
+        render();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    },
+
+    async onAdvanceFaDay() {
+      if (!state.save) return;
+      runAiFreeAgencyDay(state.save.league, {
+        userTeamId: state.save.meta.userTeamId,
+        seed: state.save.meta.seed,
+      });
+      state.save = await commitSave(state.save, AUTOSAVE_ID);
+      showToast(`Dia ${state.save.league.freeAgency.day} da Free Agency.`, 'info');
+      render();
+    },
   };
+
+  function runSeasonBatchInWorker(action, league, payload) {
+    return new Promise((resolve, reject) => {
+      let worker;
+      try {
+        worker = new Worker('./js/season/worker/seasonWorker.js', { type: 'module' });
+      } catch {
+        const result = runWorkerAction(action, league, payload);
+        resolve({ league, result });
+        return;
+      }
+
+      const modal = showProgressModal({
+        title: 'Simulando Temporada...',
+        onCancel: () => {
+          worker.postMessage({ type: 'CANCEL' });
+        },
+      });
+
+      worker.onmessage = (e) => {
+        const msg = e.data || {};
+        if (msg.type === 'PROGRESS') {
+          modal.update(msg.completed, msg.total, msg.currentDate);
+        } else if (msg.type === 'DONE') {
+          modal.close();
+          worker.terminate();
+          resolve({ league: msg.league, result: msg.result });
+        } else if (msg.type === 'ERROR') {
+          modal.close();
+          worker.terminate();
+          reject(new Error(msg.message));
+        }
+      };
+
+      worker.onerror = () => {
+        modal.close();
+        worker.terminate();
+        const result = runWorkerAction(action, league, payload);
+        resolve({ league, result });
+      };
+
+      worker.postMessage({ type: 'RUN_BATCH', action, league, payload });
+    });
+  }
 
   function renderTopbar(activeRoute) {
     const navItems = [
       { route: 'home', label: 'Início', always: true },
       { route: 'league', label: 'Hub', requiresSave: true },
+      { route: 'roster', label: 'Elenco', requiresSave: true },
+      { route: 'tactics', label: 'Táticas', requiresSave: true },
+      { route: 'finances', label: 'Finanças', requiresSave: true },
+      { route: 'trade', label: 'Trocas', requiresSave: true },
+      { route: 'free-agency', label: 'Free Agency', requiresSave: true },
+      { route: 'transactions', label: 'Transações', requiresSave: true },
+      { route: 'calendar', label: 'Calendário', requiresSave: true },
+      { route: 'standings', label: 'Tabela', requiresSave: true },
+      { route: 'leaders', label: 'Líderes', requiresSave: true },
+      { route: 'playoffs', label: 'Playoffs', requiresSave: true },
+      { route: 'awards', label: 'Prêmios', requiresSave: true },
+      { route: 'history', label: 'Histórico', requiresSave: true },
       { route: 'exhibition', label: 'Amistoso', requiresSave: true },
       { route: 'teams', label: 'Times', requiresSave: true },
-      { route: 'team', label: 'Meu Time', requiresSave: true, param: state.save?.meta.userTeamId },
       { route: 'saves', label: 'Saves', always: true },
     ];
 
@@ -272,14 +524,42 @@ export async function createApp(rootElement) {
       ...actions,
     };
 
-    const requiresSave = ['league', 'teams', 'team', 'player', 'exhibition', 'game-live', 'game-result'].includes(route);
+    const requiresSave = [
+      'league', 'roster', 'tactics', 'finances', 'trade', 'free-agency', 'transactions',
+      'calendar', 'standings', 'leaders', 'playoffs', 'awards', 'history',
+      'teams', 'team', 'player', 'exhibition', 'game-live', 'game-result',
+    ].includes(route);
     let view;
     if (requiresSave && !state.save) {
       view = renderHomeScreen(ctx);
     } else if (route === 'new-league') {
       view = renderNewLeagueScreen(ctx);
     } else if (route === 'league') {
-      view = renderLeagueScreen(ctx);
+      view = renderHubScreen(ctx);
+    } else if (route === 'roster') {
+      view = renderRosterScreen(ctx);
+    } else if (route === 'tactics') {
+      view = renderTacticsScreen(ctx);
+    } else if (route === 'finances') {
+      view = renderFinancesScreen(ctx);
+    } else if (route === 'trade') {
+      view = renderTradeScreen(ctx);
+    } else if (route === 'free-agency') {
+      view = renderFreeAgencyScreen(ctx);
+    } else if (route === 'transactions') {
+      view = renderTransactionsScreen(ctx);
+    } else if (route === 'calendar') {
+      view = renderCalendarScreen(ctx);
+    } else if (route === 'standings') {
+      view = renderStandingsScreen(ctx);
+    } else if (route === 'leaders') {
+      view = renderLeadersScreen(ctx);
+    } else if (route === 'playoffs') {
+      view = renderPlayoffsScreen(ctx);
+    } else if (route === 'awards') {
+      view = renderAwardsScreen(ctx);
+    } else if (route === 'history') {
+      view = renderHistoryScreen(ctx);
     } else if (route === 'exhibition') {
       view = renderExhibitionScreen(ctx);
     } else if (route === 'game-live') {

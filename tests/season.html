@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prime Basketball Manager — Benchmark Fase 3</title>
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/layout.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+</head>
+<body>
+  <main class="main-container stack-md">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Benchmark de Temporada — Fase 3</h1>
+        <p class="page-subtitle">Simula uma temporada completa (1.230 jogos + Play-In + Playoffs) via Web Worker.</p>
+      </div>
+      <button id="run-btn" class="btn btn-primary" type="button">Simular Temporada Completa</button>
+    </div>
+    <div id="output" class="card">Clique no botão para iniciar o benchmark no Web Worker.</div>
+  </main>
+  <script type="module">
+    import { ensureSeasonInitialized } from '../js/season/state.js';
+
+    const btn = document.getElementById('run-btn');
+    const output = document.getElementById('output');
+
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      output.textContent = 'Carregando fixture e inicializando calendário...';
+      const resp = await fetch('./fixtures/league.json');
+      const league = await resp.json();
+      ensureSeasonInitialized(league, 'WEB_SEASON_TEST');
+
+      const t0 = performance.now();
+      const worker = new Worker('../js/season/worker/seasonWorker.js', { type: 'module' });
+      worker.onmessage = (e) => {
+        const msg = e.data;
+        if (msg.type === 'PROGRESS') {
+          output.textContent = `Simulando... ${msg.completed}/${msg.total} jogos (${msg.currentDate})`;
+        } else if (msg.type === 'DONE') {
+          const ms = performance.now() - t0;
+          output.textContent = `Temporada Regular (1.230 jogos) concluída em ${(ms / 1000).toFixed(2)}s no Web Worker! Fase atual: ${msg.league.phase}. MVP: ${msg.league.awards?.regularSeason?.mvp?.name || '—'}`;
+          worker.terminate();
+          btn.disabled = false;
+        }
+      };
+      worker.postMessage({
+        type: 'RUN_BATCH',
+        action: 'simulateToEndOfRegular',
+        league,
+        payload: { userTeamId: 'BOS', seed: 'WEB_SEASON_TEST', pauseOnUserGame: false },
+      });
+    });
+  </script>
+</body>
+</html>

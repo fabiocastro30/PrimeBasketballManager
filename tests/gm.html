@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prime Basketball Manager — QA Fase 4 (GM)</title>
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/layout.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+</head>
+<body>
+  <main class="main-container stack-md">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Teste de Longevidade GM — Fase 4</h1>
+        <p class="page-subtitle">Executa 5 rollovers seguidos de IA validando elencos (12–15), cap e rotações (240 min).</p>
+      </div>
+      <button id="run-btn" class="btn btn-primary" type="button">Rodar 5 Temporadas IA</button>
+    </div>
+    <div id="output" class="card">Clique para executar o teste de 5 temporadas.</div>
+  </main>
+  <script type="module">
+    import { validateTeamRotation } from '../js/gm/rotation.js';
+    import { ensureSeasonInitialized, startNextSeason } from '../js/season/state.js';
+
+    const btn = document.getElementById('run-btn');
+    const output = document.getElementById('output');
+
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const resp = await fetch('./fixtures/league.json');
+      const league = await resp.json();
+      ensureSeasonInitialized(league, 'WEB_GM_5Y');
+
+      const t0 = performance.now();
+      for (let i = 0; i < 5; i++) {
+        startNextSeason(league, { seed: 'WEB_GM_' + i });
+        for (const t of league.teams) {
+          if (t.roster.length < 12 || t.roster.length > 15) {
+            throw new Error(`Elenco inválido: ${t.id} (${t.roster.length})`);
+          }
+          const chk = validateTeamRotation(t, league.players);
+          if (!chk.valid) throw new Error(chk.errors.join(', '));
+        }
+      }
+      const ms = performance.now() - t0;
+      output.textContent = `5 temporadas IA validadas em ${ms.toFixed(1)} ms! Ano atual: ${league.seasonYear}. Todos os 30 elencos entre 12–15 jogadores e rotações em 240 min.`;
+      btn.disabled = false;
+    });
+  </script>
+</body>
+</html>

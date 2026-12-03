@@ -3,17 +3,22 @@ import { createGameSession } from './game.js';
 /**
  * Converte um time da estrutura da Fase 1 (com mapa league.players) para o contrato da engine.
  */
-export function buildEngineTeamInput(team, playersMap, tactics = {}) {
+export function buildEngineTeamInput(team, playersMap, tactics = null) {
   return {
     teamId: team.id,
     name: `${team.city} ${team.name}`,
     abbr: team.abbr,
     colors: team.colors,
-    tactics: {
-      pace: tactics.pace ?? 5,
-      threeRate: tactics.threeRate ?? 0.42,
-      defense: tactics.defense ?? 'man',
+    tactics: tactics || team.tactics || {
+      pace: 5,
+      offenseFocus: 'balanced',
+      threeRate: 0.42,
+      defenseScheme: 'man',
+      defenseAggression: 5,
+      crashBoards: 5,
+      clutchOption: 'auto',
     },
+    rotation: team.rotation || null,
     roster: team.roster.map((pid) => playersMap[pid]).filter(Boolean),
   };
 }

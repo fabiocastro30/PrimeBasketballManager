@@ -23,7 +23,52 @@ export function migrateSave(rawSave) {
     throw new Error(`Save criado em versão mais recente (v${version}). Atualize o jogo.`);
   }
 
-  // Futuras migrações: if (version < 2) { ... }
+  // Migração v1/v2 -> v3 (estrutura de temporada, calendário, classificação, stats, playoffs, prêmios)
+  if (version < 3 && save.league) {
+    save.league.seasonYear = save.league.seasonYear ?? save.league.season ?? 2026;
+    save.league.season = save.league.seasonYear;
+    if (!save.league.calendar) save.league.calendar = null;
+    if (!Array.isArray(save.league.schedule)) save.league.schedule = [];
+    if (!save.league.standings) save.league.standings = { East: [], West: [] };
+    if (!save.league.stats) {
+      save.league.stats = {
+        regular: { players: {}, teams: {} },
+        playoffs: { players: {}, teams: {} },
+      };
+    }
+    if (!save.league.playoffs) {
+      save.league.playoffs = {
+        playin: null,
+        bracket: null,
+        championId: null,
+        runnerUpId: null,
+        finalsMvpId: null,
+      };
+    }
+    if (!save.league.awards) {
+      save.league.awards = { regularSeason: null, allNba: null, allDefensive: null, finalsMvp: null };
+    }
+  }
+
+  // Migração v3 -> v4 (cap, opções, picks, táticas, rotação, free agency, transações, perfis GM)
+  if (version < 4 && save.league) {
+    save.league.cap = save.league.cap || { salaryCap: 140_000, taxLine: 170_000, floor: 126_000 };
+    save.league.freeAgency = save.league.freeAgency || { pool: [], day: 1, offers: [] };
+    save.league.transactions = Array.isArray(save.league.transactions) ? save.league.transactions : [];
+    save.league.picks = Array.isArray(save.league.picks) ? save.league.picks : [];
+    save.league.gmProfiles = save.league.gmProfiles || {};
+    for (const t of save.league.teams || []) {
+      t.tradeBlock = Array.isArray(t.tradeBlock) ? t.tradeBlock : [];
+      t.finance = {
+        deadMoney: 0,
+        taxBill: 0,
+        mleUsed: false,
+        biAnnualUsed: false,
+        ...(t.finance || {}),
+      };
+    }
+  }
+
   save.meta.schemaVersion = SCHEMA_VERSION;
 
   if (!Array.isArray(save.history)) {

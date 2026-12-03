@@ -1,0 +1,65 @@
+.cap-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.cap-bar-track {
+  position: relative;
+  height: 14px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-app);
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+}
+
+.cap-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--success), var(--warning));
+  transition: width 0.2s ease;
+}
+
+.cap-bar-fill.over-cap {
+  background: linear-gradient(90deg, var(--warning), var(--accent));
+}
+
+.cap-bar-fill.over-tax {
+  background: linear-gradient(90deg, var(--accent), var(--danger));
+}
+
+.trade-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 1rem;
+}
+
+.asset-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.84rem;
+}
+
+.asset-row.selected {
+  border-color: var(--accent);
+  background: var(--accent-glow);
+}
+
+.slider-row {
+  display: grid;
+  grid-template-columns: 160px 1fr 48px;
+  align-items: center;
+  gap: 0.65rem;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 600px) {
+  .slider-row {
+    grid-template-columns: 120px 1fr 42px;
+  }
+}

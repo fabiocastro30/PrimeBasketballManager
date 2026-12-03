@@ -1,15 +1,19 @@
+import { runLeagueProgression } from '../development/progression.js';
+import { runLeagueRetirements } from '../development/retirement.js';
+import { initDraftSession, simulateRemainingDraft } from '../draft/draft.js';
 import { runGmOffseasonStep } from '../gm/offseason.js';
+import { finalizeSeasonDynastyArchive } from '../history/archive.js';
 import { buildSeasonCalendar } from './calendar.js';
-import { archiveSeason } from './history.js';
 import { generateRegularSchedule } from './schedule.js';
 import { computeStandings } from './standings.js';
 import { createEmptySeasonStats } from './stats.js';
 
 /**
- * Pipeline extensível de offseason (Fases 4 e 5 plugam etapas em offseasonSteps).
+ * Pipeline completo de offseason (Fases 3, 4 e 5):
+ * arquivar -> HOF -> opções/contratos -> aposentadorias -> evolução -> loteria/draft -> FA -> nova temporada.
  */
-export function runSeasonRollover(league, { userTeamId = null, seed = 'SEASON', offseasonSteps = [] } = {}) {
-  archiveSeason(league);
+export function runSeasonRollover(league, { userTeamId = null, seed = 'SEASON', offseasonSteps = [], autoDraft = true } = {}) {
+  finalizeSeasonDynastyArchive(league);
 
   // Salva PPG anterior para cálculo de MIP na próxima temporada
   const prevRegPlayers = league.stats?.regular?.players || {};
@@ -17,6 +21,14 @@ export function runSeasonRollover(league, { userTeamId = null, seed = 'SEASON', 
     if (league.players[pid] && row.gp > 0) {
       league.players[pid].prevSeasonPpg = Number((row.pts / row.gp).toFixed(1));
     }
+  }
+
+  runLeagueRetirements(league, { seed });
+  runLeagueProgression(league, { userTeamId, seed });
+
+  if (autoDraft) {
+    initDraftSession(league, seed);
+    simulateRemainingDraft(league, seed);
   }
 
   runGmOffseasonStep(league, { userTeamId, seed });
@@ -53,6 +65,7 @@ export function runSeasonRollover(league, { userTeamId = null, seed = 'SEASON', 
     allDefensive: null,
     finalsMvp: null,
   };
+  league.draft = null;
 
   return league;
 }

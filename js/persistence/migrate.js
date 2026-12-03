@@ -69,6 +69,19 @@ export function migrateSave(rawSave) {
     }
   }
 
+  // Migração v4 -> v5 (scouting, development, stashed, records, hof, draft, careers)
+  if (version < 5 && save.league) {
+    if (!save.league.records) save.league.records = null;
+    if (!Array.isArray(save.league.hof)) save.league.hof = [];
+    if (!Array.isArray(save.league.retiredPlayers)) save.league.retiredPlayers = [];
+    if (!save.league.draft) save.league.draft = null;
+    for (const t of save.league.teams || []) {
+      if (typeof t.scouting !== 'number') t.scouting = Math.min(10, Math.max(3, Math.round((t.market || 6) * 0.9)));
+      if (typeof t.development !== 'number') t.development = Math.min(10, Math.max(3, Math.round((t.market || 6) * 0.85)));
+      if (!Array.isArray(t.stashed)) t.stashed = [];
+    }
+  }
+
   save.meta.schemaVersion = SCHEMA_VERSION;
 
   if (!Array.isArray(save.history)) {

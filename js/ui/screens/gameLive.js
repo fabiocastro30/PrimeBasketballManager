@@ -1,4 +1,7 @@
 import { el } from '../../core/dom.js';
+import { loadAudioPrefs, playGameSound, saveAudioPrefs } from '../../visual/audio.js';
+import { shouldAnimateEffects } from '../../visual/effects.js';
+import { mapEngineEventToVisual } from '../../visual/visualEvents.js';
 import { navigate } from '../router.js';
 
 function formatClock(seconds) {
@@ -21,9 +24,12 @@ export function renderGameLiveScreen(ctx) {
   }
 
   let paused = false;
-  let speed = 1; // 1x, 2x, 4x
+  let speed = 1;
   let activeTab = 'feed';
   let timerId = null;
+  let lastProcessedEventCount = activeSession.state.events.length;
+  let activeBanner = null;
+  let buzzerFlash = false;
 
   const container = el('section', { className: 'stack-md' });
 
@@ -40,6 +46,34 @@ export function renderGameLiveScreen(ctx) {
     }
   }
 
+  function processNewVisualEvents(events) {
+    if (events.length <= lastProcessedEventCount) return;
+    const slice = events.slice(lastProcessedEventCount);
+    lastProcessedEventCount = events.length;
+
+    const animOk = shouldAnimateEffects();
+    for (const ev of slice) {
+      const vis = mapEngineEventToVisual(ev);
+      if (!vis) continue;
+      if (vis.sound && speed <= 2) {
+        playGameSound(vis.sound);
+      }
+      if (vis.bannerText) {
+        activeBanner = vis.bannerText;
+      }
+      if (vis.isBuzzer && animOk) {
+        buzzerFlash = true;
+      }
+    }
+
+    const s = activeSession.state;
+    if (s.home.currentRun >= 8) {
+      activeBanner = `🔥 SEQUÊNCIA DE ${s.home.currentRun}–0 PARA ${s.home.abbr}!`;
+    } else if (s.away.currentRun >= 8) {
+      activeBanner = `🔥 SEQUÊNCIA DE ${s.away.currentRun}–0 PARA ${s.away.abbr}!`;
+    }
+  }
+
   function startLoop() {
     stopLoop();
     if (paused || activeSession.state.status === 'final') return;
@@ -49,6 +83,7 @@ export function renderGameLiveScreen(ctx) {
         return;
       }
       activeSession.advance();
+      processNewVisualEvents(activeSession.state.events);
       draw();
       if (activeSession.state.status === 'final') {
         stopLoop();
@@ -62,6 +97,7 @@ export function renderGameLiveScreen(ctx) {
     while (activeSession.state.status === 'live' && activeSession.state.clock.period === startPeriod) {
       activeSession.advance();
     }
+    lastProcessedEventCount = activeSession.state.events.length;
     draw();
     if (activeSession.state.status === 'final') {
       stopLoop();
@@ -103,7 +139,7 @@ export function renderGameLiveScreen(ctx) {
 
     return el(
       'div',
-      { className: 'card pbp-feed' },
+      { className: 'card pbp-feed', 'aria-live': 'polite' },
       visible.map((ev) => {
         const cls = ev.becameHot || ev.buzzerBeater
           ? 'is-highlight'
@@ -138,17 +174,29 @@ export function renderGameLiveScreen(ctx) {
 
   function draw() {
     const s = activeSession.state;
+    const isClutch =
+      (s.clock.period === 4 && s.clock.secondsLeft <= 300 && Math.abs(s.home.score - s.away.score) <= 5) ||
+      s.clock.period > 4;
+    const animOk = shouldAnimateEffects();
+    const audioPrefs = loadAudioPrefs();
+
+    const sbClasses = ['scoreboard'];
+    if (isClutch && animOk) sbClasses.push('clutch-active');
+    if (buzzerFlash && animOk) sbClasses.push('buzzer-flash');
+    buzzerFlash = false;
 
     container.replaceChildren(
-      el('div', { className: 'scoreboard', 'aria-live': 'polite' }, [
+      el('div', { className: sbClasses.join(' '), 'aria-live': 'polite' }, [
         renderTeamBlock(s.home, true, s.clock.possession === 'home'),
         el('div', { className: 'scoreboard-clock' }, [
-          el('span', { className: 'badge', text: formatPeriod(s.clock.period) }),
+          el('span', { className: 'badge', text: isClutch ? `${formatPeriod(s.clock.period)} · CLUTCH` : formatPeriod(s.clock.period) }),
           el('span', { className: 'clock-time', text: formatClock(s.clock.secondsLeft) }),
           el('span', { className: 'text-muted mono', style: { fontSize: '0.75rem' }, text: `Posse #${s.possessionIndex}` }),
         ]),
         renderTeamBlock(s.away, false, s.clock.possession === 'away'),
       ]),
+
+      activeBanner && animOk ? el('div', { className: 'run-banner', text: activeBanner }) : null,
 
       el('div', { className: 'row-wrap', style: { justifyContent: 'space-between' } }, [
         el('div', { className: 'row-wrap' }, [
@@ -175,6 +223,17 @@ export function renderGameLiveScreen(ctx) {
               },
             })
           ),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-sm',
+            text: audioPrefs.muted ? '🔇 Som' : '🔊 Som',
+            onClick: () => {
+              audioPrefs.muted = !audioPrefs.muted;
+              saveAudioPrefs(audioPrefs);
+              if (!audioPrefs.muted) playGameSound('swish');
+              draw();
+            },
+          }),
         ]),
         el('div', { className: 'row-wrap' }, [
           el('button', { type: 'button', className: 'btn btn-sm', text: 'Pular Período', onClick: skipCurrentPeriod }),

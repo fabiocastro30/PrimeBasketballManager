@@ -1,5 +1,11 @@
 import { AUTOSAVE_ID } from '../config/constants.js';
 import { clear, el } from '../core/dom.js';
+import {
+  executeDraftPick,
+  initDraftSession,
+  simulateRemainingDraft,
+  simulateUntilUserPick,
+} from '../draft/draft.js';
 import { createRandomSeed } from '../core/rng.js';
 import { createGameSession } from '../engine/game.js';
 import { applyGameResultToSeason, buildEngineTeamInput, simulateGame } from '../engine/simulate.js';
@@ -27,23 +33,34 @@ import {
 import { runWorkerAction } from '../season/worker/workerHelpers.js';
 import { showProgressModal } from './components/progressModal.js';
 import { showToast } from './components/toast.js';
+import { openCommandPalette } from './commandPalette.js';
 import { navigate, parseHash } from './router.js';
+import { registerGlobalShortcuts } from './shortcuts.js';
 import { renderAwardsScreen } from './screens/awards.js';
 import { renderCalendarScreen } from './screens/calendar.js';
+import { renderCareerScreen } from './screens/career.js';
+import { renderDevelopmentScreen } from './screens/development.js';
+import { renderDraftScreen } from './screens/draft.js';
 import { renderExhibitionScreen } from './screens/exhibition.js';
 import { renderFinancesScreen } from './screens/finances.js';
 import { renderFreeAgencyScreen } from './screens/freeAgency.js';
 import { renderGameLiveScreen } from './screens/gameLive.js';
 import { renderGameResultScreen } from './screens/gameResult.js';
+import { renderHelpScreen } from './screens/help.js';
 import { renderHistoryScreen } from './screens/history.js';
+import { renderHofScreen } from './screens/hof.js';
 import { renderHomeScreen } from './screens/home.js';
 import { renderHubScreen } from './screens/hub.js';
 import { renderLeadersScreen } from './screens/leaders.js';
+import { renderLotteryScreen } from './screens/lottery.js';
 import { renderNewLeagueScreen } from './screens/newLeague.js';
 import { renderPlayerScreen } from './screens/player.js';
 import { renderPlayoffsScreen } from './screens/playoffs.js';
+import { renderProspectScreen } from './screens/prospect.js';
+import { renderRecordsScreen } from './screens/records.js';
 import { renderRosterScreen } from './screens/roster.js';
 import { renderSavesScreen } from './screens/saves.js';
+import { renderSettingsScreen } from './screens/settings.js';
 import { renderStandingsScreen } from './screens/standings.js';
 import { renderTacticsScreen } from './screens/tactics.js';
 import { renderTeamDetailScreen } from './screens/teamDetail.js';
@@ -421,6 +438,43 @@ export async function createApp(rootElement) {
       showToast(`Dia ${state.save.league.freeAgency.day} da Free Agency.`, 'info');
       render();
     },
+
+    async onRunLottery() {
+      initDraftSession(state.save.league, state.save.meta.seed);
+      state.save = await commitSave(state.save, AUTOSAVE_ID);
+      showToast('Loteria do Draft sorteada!', 'success');
+      render();
+    },
+
+    async onInitDraft() {
+      initDraftSession(state.save.league, state.save.meta.seed);
+      state.save = await commitSave(state.save, AUTOSAVE_ID);
+      render();
+    },
+
+    async onDraftPick(prospectId) {
+      try {
+        const picked = executeDraftPick(state.save.league, prospectId);
+        state.save = await commitSave(state.save, AUTOSAVE_ID);
+        showToast(`Selecionado: ${picked.name} (${picked.position})!`, 'success');
+        render();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    },
+
+    async onSimUntilUserPick() {
+      simulateUntilUserPick(state.save.league, state.save.meta.userTeamId, state.save.meta.seed);
+      state.save = await commitSave(state.save, AUTOSAVE_ID);
+      render();
+    },
+
+    async onSimRemainingDraft() {
+      simulateRemainingDraft(state.save.league, state.save.meta.seed);
+      state.save = await commitSave(state.save, AUTOSAVE_ID);
+      showToast('Draft concluído!', 'success');
+      render();
+    },
   };
 
   function runSeasonBatchInWorker(action, league, payload) {
@@ -481,11 +535,18 @@ export async function createApp(rootElement) {
       { route: 'standings', label: 'Tabela', requiresSave: true },
       { route: 'leaders', label: 'Líderes', requiresSave: true },
       { route: 'playoffs', label: 'Playoffs', requiresSave: true },
+      { route: 'lottery', label: 'Loteria', requiresSave: true },
+      { route: 'draft', label: 'Draft', requiresSave: true },
+      { route: 'development', label: 'Evolução', requiresSave: true },
       { route: 'awards', label: 'Prêmios', requiresSave: true },
+      { route: 'records', label: 'Recordes', requiresSave: true },
+      { route: 'hof', label: 'HOF', requiresSave: true },
       { route: 'history', label: 'Histórico', requiresSave: true },
       { route: 'exhibition', label: 'Amistoso', requiresSave: true },
       { route: 'teams', label: 'Times', requiresSave: true },
       { route: 'saves', label: 'Saves', always: true },
+      { route: 'settings', label: 'Config', always: true },
+      { route: 'help', label: 'Ajuda', always: true },
     ];
 
     return el('header', { className: 'topbar' }, [
@@ -497,15 +558,24 @@ export async function createApp(rootElement) {
         el(
           'nav',
           { className: 'nav-links' },
-          navItems
-            .filter((item) => item.always || (item.requiresSave && state.save))
-            .map((item) =>
-              el('a', {
-                href: item.param ? `#/${item.route}/${item.param}` : `#/${item.route}`,
-                className: `nav-link ${activeRoute === item.route ? 'active' : ''}`,
-                text: item.label,
-              })
-            )
+          [
+            ...navItems
+              .filter((item) => item.always || (item.requiresSave && state.save))
+              .map((item) =>
+                el('a', {
+                  href: item.param ? `#/${item.route}/${item.param}` : `#/${item.route}`,
+                  className: `nav-link ${activeRoute === item.route ? 'active' : ''}`,
+                  text: item.label,
+                })
+              ),
+            el('button', {
+              type: 'button',
+              className: 'btn btn-sm',
+              text: '⌘K',
+              title: 'Busca Rápida (Ctrl+K)',
+              onClick: () => openCommandPalette({ save: state.save, actions }),
+            }),
+          ]
         ),
       ]),
     ]);
@@ -527,6 +597,7 @@ export async function createApp(rootElement) {
     const requiresSave = [
       'league', 'roster', 'tactics', 'finances', 'trade', 'free-agency', 'transactions',
       'calendar', 'standings', 'leaders', 'playoffs', 'awards', 'history',
+      'lottery', 'draft', 'prospect', 'development', 'records', 'hof', 'career',
       'teams', 'team', 'player', 'exhibition', 'game-live', 'game-result',
     ].includes(route);
     let view;
@@ -556,6 +627,20 @@ export async function createApp(rootElement) {
       view = renderLeadersScreen(ctx);
     } else if (route === 'playoffs') {
       view = renderPlayoffsScreen(ctx);
+    } else if (route === 'lottery') {
+      view = renderLotteryScreen(ctx);
+    } else if (route === 'draft') {
+      view = renderDraftScreen(ctx);
+    } else if (route === 'prospect') {
+      view = renderProspectScreen(ctx, param);
+    } else if (route === 'development') {
+      view = renderDevelopmentScreen(ctx);
+    } else if (route === 'records') {
+      view = renderRecordsScreen(ctx);
+    } else if (route === 'hof') {
+      view = renderHofScreen(ctx);
+    } else if (route === 'career') {
+      view = renderCareerScreen(ctx, param);
     } else if (route === 'awards') {
       view = renderAwardsScreen(ctx);
     } else if (route === 'history') {
@@ -574,16 +659,21 @@ export async function createApp(rootElement) {
       view = renderPlayerScreen(ctx, param);
     } else if (route === 'saves') {
       view = renderSavesScreen(ctx);
+    } else if (route === 'settings') {
+      view = renderSettingsScreen(ctx);
+    } else if (route === 'help') {
+      view = renderHelpScreen(ctx);
     } else {
       view = renderHomeScreen(ctx);
     }
 
     clear(rootElement);
     rootElement.appendChild(renderTopbar(route));
-    rootElement.appendChild(el('main', { className: 'main-container' }, [view]));
+    rootElement.appendChild(el('main', { id: 'main-content', className: 'main-container' }, [view]));
   }
 
   window.addEventListener('hashchange', render);
+  registerGlobalShortcuts({ getSave: () => state.save, actions });
   await initSession();
   render();
 }

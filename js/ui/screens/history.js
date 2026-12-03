@@ -1,4 +1,5 @@
 import { el } from '../../core/dom.js';
+import { renderTrophyTimeline } from '../components/trophyTimeline.js';
 
 export function renderHistoryScreen(ctx) {
   const { save } = ctx;
@@ -10,9 +11,11 @@ export function renderHistoryScreen(ctx) {
     el('div', { className: 'page-header' }, [
       el('div', {}, [
         el('h1', { className: 'page-title', text: 'Histórico da Liga' }),
-        el('p', { className: 'page-subtitle', text: 'Campeões, MVPs e recordes registrados por temporada.' }),
+        el('p', { className: 'page-subtitle', text: 'Linha do tempo de campeões, MVPs e recordes por temporada.' }),
       ]),
     ]),
+
+    renderTrophyTimeline(league.history || [], teamsById),
 
     history.length === 0
       ? el('div', { className: 'card text-muted', text: 'Nenhuma temporada arquivada ainda. Conclua as Finais e inicie a próxima temporada para registrar aqui.' })

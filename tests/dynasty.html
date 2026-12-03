@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prime Basketball Manager — Benchmark Dynasty 20 Anos</title>
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/layout.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+</head>
+<body>
+  <main class="main-container stack-md">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Benchmark Dynasty 20 Temporadas — Fase 5</h1>
+        <p class="page-subtitle">Executa 20 ciclos completos de aposentadoria, evolução, loteria, draft e FA.</p>
+      </div>
+      <button id="run-btn" class="btn btn-primary" type="button">Rodar 20 Temporadas</button>
+    </div>
+    <div id="output" class="card">Clique para iniciar o benchmark de 20 anos.</div>
+  </main>
+  <script type="module">
+    import { ensureSeasonInitialized, startNextSeason } from '../js/season/state.js';
+
+    const btn = document.getElementById('run-btn');
+    const output = document.getElementById('output');
+
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const resp = await fetch('./fixtures/league.json');
+      const league = await resp.json();
+      ensureSeasonInitialized(league, 'WEB_DYN_20');
+
+      const t0 = performance.now();
+      for (let i = 0; i < 20; i++) {
+        startNextSeason(league, { seed: 'WEB_DYN_' + i, autoDraft: true });
+      }
+      const ms = performance.now() - t0;
+      const all = Object.values(league.players);
+      const avgOvr = (all.reduce((s, p) => s + p.overall, 0) / all.length).toFixed(1);
+      output.textContent = `20 temporadas concluídas em ${(ms / 1000).toFixed(2)}s! Ano: ${league.seasonYear} · OVR médio: ${avgOvr} · Aposentados: ${league.retiredPlayers.length}`;
+      btn.disabled = false;
+    });
+  </script>
+</body>
+</html>

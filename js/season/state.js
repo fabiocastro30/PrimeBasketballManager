@@ -5,6 +5,7 @@ import { syncRotationAfterRosterChange } from '../gm/rotation.js';
 import { recalculateTeamFinance } from '../gm/salary.js';
 import { createDefaultTactics } from '../gm/tactics.js';
 import { ensureTeamPicks } from '../gm/trade.js';
+import { updateGameRecords } from '../history/records.js';
 import { finalizeSeasonAwards } from './awards.js';
 import { addDays, buildSeasonCalendar, computeStartingFatigue, getTeamRestDays } from './calendar.js';
 import { advancePlayInAfterGame, initPlayIn } from './playin.js';
@@ -49,10 +50,12 @@ export function ensureSeasonInitialized(league, seed, { enablePlayIn = true } = 
     };
   }
 
-  // Inicializa estruturas GM da Fase 4 se ausentes
+  // Inicializa estruturas GM da Fase 4 e Dynasty da Fase 5 se ausentes
   if (!league.cap) league.cap = { salaryCap: 140_000, taxLine: 170_000, floor: 126_000 };
   if (!league.freeAgency) league.freeAgency = { pool: [], day: 1, offers: [] };
   if (!Array.isArray(league.transactions)) league.transactions = [];
+  if (!Array.isArray(league.hof)) league.hof = [];
+  if (!Array.isArray(league.retiredPlayers)) league.retiredPlayers = [];
   ensureTeamPicks(league);
   if (!league.gmProfiles || Object.keys(league.gmProfiles).length === 0) {
     league.gmProfiles = buildGmProfiles(league, seed);
@@ -61,6 +64,9 @@ export function ensureSeasonInitialized(league, seed, { enablePlayIn = true } = 
     if (!team.tactics) team.tactics = createDefaultTactics();
     if (!team.rotation) syncRotationAfterRosterChange(team, league.players);
     if (!Array.isArray(team.tradeBlock)) team.tradeBlock = [];
+    if (!Array.isArray(team.stashed)) team.stashed = [];
+    if (typeof team.scouting !== 'number') team.scouting = Math.min(10, Math.max(3, Math.round((team.market || 6) * 0.9)));
+    if (typeof team.development !== 'number') team.development = Math.min(10, Math.max(3, Math.round((team.market || 6) * 0.85)));
     recalculateTeamFinance(team, league.players);
   }
   replenishFreeAgencyPool(league, seed, 45);
@@ -118,6 +124,7 @@ export function applyFinalGameToLeague(league, game, engineResult, { userTeamId 
   };
 
   accumulateGameStats(league, game, engineResult);
+  updateGameRecords(league, game, engineResult);
 
   if (game.phase === 'playin') {
     advancePlayInAfterGame(league, game);
@@ -302,6 +309,6 @@ export function simulatePlayoffRound(league, round, { userTeamId = null, seed = 
   return { status: 'done', simulatedCount: totalSim };
 }
 
-export function startNextSeason(league, { userTeamId = null, seed = 'SEASON', offseasonSteps = [] } = {}) {
-  return runSeasonRollover(league, { userTeamId, seed, offseasonSteps });
+export function startNextSeason(league, { userTeamId = null, seed = 'SEASON', offseasonSteps = [], autoDraft = true } = {}) {
+  return runSeasonRollover(league, { userTeamId, seed, offseasonSteps, autoDraft });
 }

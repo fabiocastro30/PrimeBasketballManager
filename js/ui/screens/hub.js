@@ -5,6 +5,7 @@ import { computeAwardsRace } from '../../season/awards.js';
 import { getLeaders } from '../../season/stats.js';
 import { renderGameCard } from '../components/gameCard.js';
 import { renderStandingsTable } from '../components/standingsTable.js';
+import { renderOnboardingBanner } from '../onboarding.js';
 import { navigate } from '../router.js';
 
 const PHASE_LABELS = {
@@ -63,6 +64,7 @@ export function renderHubScreen(ctx) {
   }
 
   return el('section', { className: 'stack-md' }, [
+    renderOnboardingBanner(() => navigate('league')),
     el('div', { className: 'page-header' }, [
       el('div', {}, [
         el('h1', { className: 'page-title', text: `${meta.name} · ${league.seasonYear}` }),

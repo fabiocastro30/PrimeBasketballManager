@@ -34,12 +34,20 @@ export function renderPlayerScreen(ctx, playerId) {
           }),
         ]),
       ]),
-      el('button', {
-        type: 'button',
-        className: 'btn',
-        text: team ? `← ${team.abbr} Elenco` : '← Voltar',
-        onClick: () => navigate('team', player.teamId),
-      }),
+      el('div', { className: 'row-wrap' }, [
+        el('button', {
+          type: 'button',
+          className: 'btn btn-primary',
+          text: 'Carreira',
+          onClick: () => navigate('career', player.id),
+        }),
+        el('button', {
+          type: 'button',
+          className: 'btn',
+          text: team ? `← ${team.abbr} Elenco` : '← Voltar',
+          onClick: () => navigate('team', player.teamId),
+        }),
+      ]),
     ]),
 
     el('div', { className: 'grid-3' }, [
